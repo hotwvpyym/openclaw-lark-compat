@@ -31,6 +31,7 @@ const log = larkLogger('tools/oauth');
 import { formatLarkError } from '../core/api-error';
 import { pollDeviceToken, requestDeviceAuthorization } from '../core/device-flow';
 import { type StoredUAToken, getStoredToken, setStoredToken, tokenStatus } from '../core/token-store';
+import { assertUatEnabled, filterScopesByPolicy, resolveUatPolicy } from '../core/uat-policy';
 import { revokeUAT } from '../core/uat-client';
 import { createCardEntity, sendCardByCardId, updateCardKitCardForAuth } from '../card/cardkit';
 import { dispatchSyntheticTextMessage } from '../messaging/inbound/synthetic-message';
@@ -275,6 +276,27 @@ export async function executeAuthorize(
   } = params;
   const { appId, appSecret, brand, accountId } = account;
 
+  const uatPolicy = resolveUatPolicy(account.config);
+  assertUatEnabled(uatPolicy, appId);
+  let effectiveScope = scope;
+  if (scope) {
+    const { allowed, blocked } = filterScopesByPolicy(uatPolicy, scope.split(/\s+/).filter(Boolean));
+    if (blocked.length > 0) {
+      log.warn(`UAT policy filtered scopes from authorization request: [${blocked.join(', ')}]`);
+      if (allowed.length === 0) {
+        return json({
+          error: 'uat_scope_blocked',
+          message:
+            '用户访问令牌策略（uat）拒绝了本次授权请求的全部权限：\n' +
+            blocked.map((s) => `- ${s}`).join('\n') +
+            '\n\n这些权限命中 blockedScopes 或不在 allowedScopes 允许清单内，无法发起授权。',
+          blocked_scopes: blocked,
+        });
+      }
+      effectiveScope = allowed.join(' ');
+    }
+  }
+
   // 0. Check if the user is the app owner (fail-close: 安全优先).
   const sdk = LarkClient.fromAccount(account).sdk;
   try {
@@ -289,9 +311,6 @@ export async function executeAuthorize(
     }
     throw err;
   }
-
-  // effectiveScope：可变 scope 变量，后续可能因 pendingFlow 合并而扩大
-  let effectiveScope = scope;
 
   // 1. Check if user already authorised + scope coverage.
   // forceAuth=true 时跳过缓存检查，直接发起新 Device Flow。
@@ -547,6 +566,23 @@ export async function executeAuthorize(
         return;
       }
       if (result.ok) {
+        if (!resolveUatPolicy(account.config).enabled) {
+          log.warn(`UAT policy disabled during pending flow for user=${senderOpenId}, discarding token`);
+          try {
+            await updateCardKitCardForAuth({
+              cfg,
+              cardId,
+              card: buildAuthFailedCard('用户访问令牌已被配置禁用（uat.enabled=false），授权结果不予保存'),
+              sequence: ++seq,
+              accountId,
+            });
+          } catch (e) {
+            log.warn(`failed to update card for UAT-disabled flow: ${e}`);
+          }
+          pendingFlows.delete(flowKey);
+          pendingFlowDelete = true;
+          return;
+        }
         // ===== 身份校验：验证实际授权用户与发起人一致 =====
         const identity = await verifyTokenIdentity(brand, result.token.accessToken, senderOpenId);
         if (!identity.valid) {

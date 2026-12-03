@@ -16,7 +16,7 @@ description: |
 ## 🚨 执行前必读
 
 - ✅ **创建数据表**：支持两种模式 — ① 明确需求时，在 `create` 时通过 `table.fields` 一次性定义字段（减少 API 调用）；② 探索式场景时，使用默认表 + 逐步修改字段（更稳定，易调整）
-- ⚠️ **默认表的空行坑**：`app.create` 自带的默认表中会有空记录（空行）！插入数据前建议先调用 `feishu_bitable_app_table_record.list` + `batch_delete` 删除空行，避免数据污染。**注意：batch_delete 删除不可恢复，执行前必须核对待删 record_id 列表仅包含空行（如按空文本字段筛选确认），不得误删有数据行**
+- ⚠️ **默认表的空行坑**：`app.create` 自带的默认表中会有空记录（空行）！插入数据前建议先调用 `feishu_bitable_app_table_record.list` + `batch_delete` 删除空行，避免数据污染。**注意：batch_delete 删除不可恢复，执行前必须核对待删 record_id 列表仅包含空行（如按空文本字段筛选确认），不得误删有数据行；删除前向用户展示待删清单并获其确认**
 - ✅ **写记录前**：先调用 `feishu_bitable_app_table_field.list` 获取字段 type/ui_type
 - ✅ **人员字段**：默认 open_id（ou_...），值必须是 `[{id:"ou_xxx"}]`（数组对象）
 - ✅ **日期字段**：毫秒时间戳（例如 `1674206443000`），不是秒

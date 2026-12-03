@@ -84,8 +84,28 @@ interface TerminalCardContentInput {
 // StreamingCardController
 // ---------------------------------------------------------------------------
 
-/** 从会话条目提取页脚指标；只要存在任一指标字段即返回，否则返回 undefined。 */
-function extractFooterSessionMetrics(entry: Record<string, unknown>): FooterSessionMetrics | undefined {
+/**
+ * 从会话条目提取页脚指标；只要存在任一指标字段即返回，否则返回 undefined。
+ *
+ * 模型名取数（2026.10.17）：限流回退生效期间，核心把实际生效模型写入
+ * `entry.fallbackNotice.activeModel`（`entry.model` 保持会话选定模型，避免一次
+ * 429 永久改写用户配置）。页脚优先展示实际生效模型，与「Model switched …」
+ * 提示文案保持一致；仅 `kind === "active"` 时启用，回退结束后核心清除该字段，
+ * 页脚自动回到 `entry.model`。旧核心无该字段时行为不变。
+ */
+export function extractFooterSessionMetrics(entry: Record<string, unknown>): FooterSessionMetrics | undefined {
+  const fallbackNotice = entry.fallbackNotice;
+  const fallback =
+    fallbackNotice != null && typeof fallbackNotice === 'object' && !Array.isArray(fallbackNotice)
+      ? (fallbackNotice as { kind?: unknown; activeModel?: unknown })
+      : undefined;
+  const activeModel =
+    fallback?.kind === 'active' &&
+    typeof fallback.activeModel === 'string' &&
+    fallback.activeModel.trim().length > 0
+      ? fallback.activeModel.trim()
+      : undefined;
+
   const metrics: FooterSessionMetrics = {
     inputTokens: typeof entry.inputTokens === 'number' ? entry.inputTokens : undefined,
     outputTokens: typeof entry.outputTokens === 'number' ? entry.outputTokens : undefined,
@@ -94,7 +114,7 @@ function extractFooterSessionMetrics(entry: Record<string, unknown>): FooterSess
     totalTokens: typeof entry.totalTokens === 'number' ? entry.totalTokens : undefined,
     totalTokensFresh: typeof entry.totalTokensFresh === 'boolean' ? entry.totalTokensFresh : undefined,
     contextTokens: typeof entry.contextTokens === 'number' ? entry.contextTokens : undefined,
-    model: typeof entry.model === 'string' ? entry.model : undefined,
+    model: activeModel ?? (typeof entry.model === 'string' ? entry.model : undefined),
   };
   const hasAny = Object.values(metrics).some((v) => v !== undefined);
   return hasAny ? metrics : undefined;

@@ -35,6 +35,7 @@ import { getEnabledLarkAccounts, getLarkAccount } from './accounts';
 import { LarkClient, getResolvedConfig } from './lark-client';
 import { getTicket } from './lark-ticket';
 import { callWithUAT } from './uat-client';
+import { type UatPolicy, assertScopesAllowed, assertUatEnabled, resolveUatPolicy } from './uat-policy';
 import { getStoredToken } from './token-store';
 import { getAppGrantedScopes, invalidateAppScopeCache, missingScopes } from './app-scope-checker';
 import { getAppOwnerFallback } from './app-owner-fallback';
@@ -199,6 +200,13 @@ export class ToolClient {
     // 3. 决定 token 类型（默认 user，用户可通过 options.as 覆盖）
     const tokenType = options?.as ?? 'user';
 
+    let uatPolicy: UatPolicy | undefined;
+    if (tokenType === 'user') {
+      uatPolicy = resolveUatPolicy(this.account.config);
+      assertUatEnabled(uatPolicy, this.account.appId);
+      assertScopesAllowed(uatPolicy, requiredScopes, this.account.appId);
+    }
+
     // ---- App Granted Scopes 检查（应用已开通的权限）----
     // UAT 调用额外检查 offline_access（OAuth Device Flow 的前提权限），
     // 但不加入 requiredScopes（避免阻断业务 scope 进入用户授权流程）。
@@ -247,7 +255,7 @@ export class ToolClient {
       }
     }
 
-    return this.invokeAsUser(toolAction, fn, requiredScopes, userOpenId, appScopeVerified);
+    return this.invokeAsUser(toolAction, fn, requiredScopes, userOpenId, appScopeVerified, uatPolicy!);
   }
 
   /**
@@ -320,6 +328,7 @@ export class ToolClient {
     requiredScopes: string[],
     userOpenId: string | undefined,
     appScopeVerified: boolean,
+    uatPolicy: UatPolicy,
   ): Promise<T> {
     if (!userOpenId) {
       throw new UserAuthRequiredError('unknown', {
@@ -373,6 +382,7 @@ export class ToolClient {
           appId: this.account.appId,
           appSecret: this.account.appSecret,
           domain: this.account.brand,
+          uatPolicy,
         },
         (accessToken) => fn(this.sdk, Lark.withUserAccessToken(accessToken), accessToken),
       );

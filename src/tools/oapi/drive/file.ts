@@ -4,16 +4,19 @@
  *
  * feishu_drive_file tool -- Manage Feishu Drive files.
  *
- * Actions: list, get_meta, copy, move, delete, upload, download
+ * Actions: list, get_meta, create_folder, copy, move, delete, upload, download
  *
  * Uses the Feishu Drive API:
- *   - list:        GET    /open-apis/drive/v1/files
- *   - get_meta:    POST   /open-apis/drive/v1/metas/batch_query
- *   - copy:        POST   /open-apis/drive/v1/files/:file_token/copy
- *   - move:        POST   /open-apis/drive/v1/files/:file_token/move
- *   - delete:      DELETE /open-apis/drive/v1/files/:file_token
- *   - upload:      POST   /open-apis/drive/v1/files/upload_all
- *   - download:    GET    /open-apis/drive/v1/files/:file_token/download
+ *   - list:         GET    /open-apis/drive/v1/files
+ *   - get_meta:     POST   /open-apis/drive/v1/metas/batch_query
+ *   - create_folder: POST  /open-apis/drive/v1/files/create_folder
+ *   - copy:         POST   /open-apis/drive/v1/files/:file_token/copy
+ *                   （未提供 folder_token 时先 GET /open-apis/drive/explorer/v2/root_folder/meta
+ *                    获取根目录 token，兑现"不传则复制到根目录"承诺）
+ *   - move:         POST   /open-apis/drive/v1/files/:file_token/move
+ *   - delete:       DELETE /open-apis/drive/v1/files/:file_token
+ *   - upload:       POST   /open-apis/drive/v1/files/upload_all
+ *   - download:     GET    /open-apis/drive/v1/files/:file_token/download
  */
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -102,6 +105,24 @@ const FeishuDriveFileSchema = Type.Union([
         minItems: 1,
         maxItems: 50,
       },
+    ),
+  }),
+
+  // CREATE FOLDER
+  Type.Object({
+    action: Type.Literal('create_folder'),
+    name: Type.String({
+      description: '新文件夹名称（必填，长度 1~256 字节）',
+    }),
+    folder_token: Type.Optional(
+      Type.String({
+        description: '父文件夹 token（可选）。不填写或填空字符串时，在「我的空间」根目录下创建',
+      }),
+    ),
+    parent_node: Type.Optional(
+      Type.String({
+        description: '【folder_token 的别名】父文件夹 token（为兼容性保留，建议使用 folder_token）',
+      }),
     ),
   }),
 
@@ -260,6 +281,12 @@ type FeishuDriveFileParams =
       }>;
     }
   | {
+      action: 'create_folder';
+      name: string;
+      folder_token?: string;
+      parent_node?: string;
+    }
+  | {
       action: 'copy';
       file_token: string;
       name: string;
@@ -308,16 +335,17 @@ export function registerFeishuDriveFileTool(api: OpenClawPluginApi): boolean {
       name: 'feishu_drive_file',
       label: 'Feishu Drive Files',
       description:
-        '【以用户身份】飞书云空间文件管理工具。当用户要求查看云空间(云盘)中的文件列表、获取文件信息、复制/移动/删除文件、上传/下载文件时使用。消息中的文件读写**禁止**使用该工具!' +
+        '【以用户身份】飞书云空间文件管理工具。当用户要求查看云空间(云盘)中的文件列表、获取文件信息、新建文件夹、复制/移动/删除文件、上传/下载文件时使用。消息中的文件读写**禁止**使用该工具!' +
         '\n\nActions:' +
         '\n- list（列出文件）：列出文件夹下的文件。不提供 folder_token 时获取根目录清单' +
         "\n- get_meta（批量获取元数据）：批量查询文档元信息，使用 request_docs 数组参数，格式：[{doc_token: '...', doc_type: 'sheet'}]" +
-        '\n- copy（复制文件）：复制文件到指定位置' +
+        '\n- create_folder（新建文件夹）：在指定文件夹下创建空文件夹。提供 name（新文件夹名）；不提供 folder_token 时在「我的空间」根目录下创建' +
+        '\n- copy（复制文件）：复制文件到指定文件夹。不提供 folder_token 时复制到「我的空间」根目录' +
         '\n- move（移动文件）：移动文件到指定文件夹' +
         '\n- delete（删除文件）：删除文件' +
         '\n- upload（上传文件）：上传本地文件到云空间。提供 file_path（本地文件路径）或 file_content_base64（Base64 编码）' +
         '\n- download（下载文件）：下载文件到本地。提供 output_path（本地保存路径）则保存到本地，否则返回 Base64 编码' +
-        '\n\n【重要】copy/move/delete 操作需要 file_token 和 type 参数。get_meta 使用 request_docs 数组参数。' +
+        '\n\n【重要】copy/move/delete 操作需要 file_token 和 type 参数。get_meta 使用 request_docs 数组参数。create_folder 只需 name，folder_token 可选（不传=根目录）。' +
         '\n【重要】upload 优先使用 file_path（自动读取文件、提取文件名和大小），也支持 file_content_base64（需手动提供 file_name 和 size）。' +
         '\n【重要】download 提供 output_path 时保存到本地（可以是文件路径或文件夹路径+file_name），不提供则返回 Base64。',
       parameters: FeishuDriveFileSchema,
@@ -398,14 +426,71 @@ export function registerFeishuDriveFileTool(api: OpenClawPluginApi): boolean {
             }
 
             // -----------------------------------------------------------------
+            // CREATE FOLDER
+            // -----------------------------------------------------------------
+            case 'create_folder': {
+              // 兼容处理：parent_node 作为 folder_token 的别名
+              const parentFolderToken = p.folder_token || p.parent_node || '';
+
+              log.info(`create_folder: name=${p.name}, folder_token=${parentFolderToken || '(root)'}`);
+
+              const res = await client.invoke(
+                'feishu_drive_file.create_folder',
+                (sdk, opts) =>
+                  sdk.drive.file.createFolder(
+                    {
+                      data: {
+                        name: p.name,
+                        // 飞书 create_folder API 的 folder_token 为必填字段，空字符串表示在根目录创建
+                        folder_token: parentFolderToken,
+                      },
+                    },
+                    opts,
+                  ),
+                { as: 'user' },
+              );
+              assertLarkOk(res);
+
+              const data = res.data as { token?: string; url?: string } | undefined;
+              log.info(`create_folder: new folder_token=${data?.token ?? 'unknown'}`);
+
+              return json({
+                folder_token: data?.token,
+                url: data?.url,
+                name: p.name,
+                parent_folder_token: parentFolderToken,
+              });
+            }
+
+            // -----------------------------------------------------------------
             // COPY FILE
             // -----------------------------------------------------------------
             case 'copy': {
               // 兼容处理：parent_node 作为 folder_token 的别名
-              const targetFolderToken = p.folder_token || p.parent_node;
+              let targetFolderToken = p.folder_token || p.parent_node;
+
+              // 飞书 copy API 的 folder_token 为必填字段（无"不传默认根目录"语义）。
+              // 未提供时先获取「我的空间」根目录 token 兜底，
+              // 兑现"不传则复制到根目录"的工具描述承诺。
+              if (!targetFolderToken) {
+                const rootRes = await client.invokeByPath<{ data?: { token?: string } }>(
+                  'feishu_drive_file.get_root',
+                  '/open-apis/drive/explorer/v2/root_folder/meta',
+                  { as: 'user' },
+                );
+                const rootToken = rootRes?.data?.token;
+                if (!rootToken) {
+                  return json({
+                    error:
+                      'failed to resolve the root folder token of My Space; specify folder_token explicitly and retry',
+                  });
+                }
+                targetFolderToken = rootToken;
+                log.info(`copy: resolved root folder_token=${rootToken}`);
+              }
 
               log.info(
-                `copy: file_token=${p.file_token}, name=${p.name}, type=${p.type}, folder_token=${targetFolderToken ?? '(root)'}`,
+                `copy: file_token=${p.file_token}, name=${p.name}, type=${p.type}, folder_token=${targetFolderToken}`,
               );
 
               const res = await client.invoke(

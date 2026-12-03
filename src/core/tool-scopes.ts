@@ -108,9 +108,11 @@ export type ToolActionKey =
   | 'feishu_doc_media.download'
   | 'feishu_doc_media.insert'
   | 'feishu_drive_file.copy'
+  | 'feishu_drive_file.create_folder'
   | 'feishu_drive_file.delete'
   | 'feishu_drive_file.download'
   | 'feishu_drive_file.get_meta'
+  | 'feishu_drive_file.get_root'
   | 'feishu_drive_file.list'
   | 'feishu_drive_file.move'
   | 'feishu_drive_file.upload'
@@ -264,6 +266,13 @@ export const TOOL_SCOPES: ToolScopeMapping = {
   'feishu_chat_members.default': ['im:chat.members:read'],
   'feishu_drive_file.list': ['space:document:retrieve'],
   'feishu_drive_file.get_meta': ['drive:drive.metadata:readonly'],
+  // create_folder：飞书侧为"开启任一权限即可"（查看、评论、编辑和管理云空间中所有文件
+  // drive:drive 或 创建云空间文件夹），AND 预检无法表达"任一"语义 → 置空数组，
+  // 不做本地 scope 预检，由飞书 API 返回明确的权限错误（如 1061004）。
+  'feishu_drive_file.create_folder': [],
+  // get_root（copy 未传 folder_token 时的根目录兜底）：同为"任一权限即可"
+  // （drive:drive 或 drive:drive.metadata:readonly）→ 同样不做本地 scope 预检。
+  'feishu_drive_file.get_root': [],
   'feishu_drive_file.copy': ['docs:document:copy'],
   'feishu_drive_file.move': ['space:document:move'],
   'feishu_drive_file.delete': ['space:document:delete'],

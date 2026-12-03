@@ -1,3 +1,36 @@
+## 2026.10.17 — 2026-12-03（流式卡片页脚模型名：fallback 期间显示实际生效模型）
+
+> 真机验证缺陷报告（2026-12-03，OpenClaw 2026.12.1 生产环境）：10.16 整体兼容核验通过，唯一缺陷为本条修复项。
+
+- **根因**：`src/card/streaming-card-controller.ts` 的 `extractFooterSessionMetrics` 页脚模型名只读 `entry.model`（会话选定模型）。核心在限流回退命中时刻意保持 `entry.model` 不变（`preserveRuntimeModel`，防止一次 429 永久改写用户选定配置），并把实际生效模型写入同条 entry 的 `fallbackNotice.activeModel`；插件未读取该字段，导致页脚显示 `kimi-for-coding` 而实际由 `deepseek/deepseek-flash` 应答，与「Model switched from … (rate_limit)」提示自相矛盾，误导成本归因。
+- **修复（缺陷报告方案 A）**：`kind === "active"` 且 `activeModel` 为非空字符串时优先取 `activeModel`（trim），否则回到 `entry.model`；全程类型收窄与可选链，旧核心（无 `fallbackNotice` 字段）行为不变；「任一指标存在」判定保持既有语义。回退结束后核心清除该字段，页脚自动回到选定模型，不残留旧值。
+- **回归测试**：新增 `tests/footer-model-fallback.test.ts`（fallback 生效优先/非 active 回退/activeModel 缺失或空白/trim/旧核心兼容/畸形 fallbackNotice/无指标时返回 undefined）。
+- **验收对照**（缺陷报告第七节）：限流回退期间页脚显示实际模型；回退结束显示选定模型；单模型会话与修复前行为一致；旧核心不显示 undefined；其余页脚指标不受影响。
+- **真机复验**：2026-12-03 用户确认 OpenClaw 2026.12.1 生产环境验证通过——限流回退期间页脚显示实际生效模型、回退恢复后回到选定模型、其余页脚指标与消息收发无回归。
+- `package.json`：版本号 `2026.10.16 → 2026.10.17`（10.16 已真机验证并发现缺陷，按纪律升版重打包，10.16 从未对外发布）。
+
+## 2026.10.16 — 2026-12-02（UAT 安全策略根治 + feishu_drive 建文件夹修复）
+
+> 2026.10.15 的 UAT 策略改动因源码工作区丢失未及发布，本版将其复刻重建（与权威 10.15 dist 5 文件逐字节一致验证）后合并发布。
+
+- **UAT 安全策略根治（原 10.15 内容，ClawHub MCP05 Warning）**：
+  - 新增集中策略模块 `src/core/uat-policy.ts`；`uat-client.ts` 增 `uatPolicy` 入口断言；`tool-client.ts` `_invokeInternal` 策略解析/断言；`oauth.ts` 授权流入口策略门 + scope 过滤 + `uat_scope_blocked` 结构化错误 + pending flow 保存前复检丢弃；`auto-auth.ts` 增 UatDisabledError/UatScopeBlockedError 分支。
+  - `channels.feishu.uat` 与 `channels.feishu.accounts.<id>.uat` 声明的 `enabled/allowedScopes/blockedScopes` 在用户令牌工具调用、token 读取/刷新、全部授权流程集中强制；禁用时已存 token 不绕过、挂起授权流作废、revoke 保持可用。
+  - 新增 `tests/uat-policy.test.ts` 20 用例（10.15 原版测试不在 dist 内，凭模块行为重写）。
+- **feishu_drive 修复「建文件夹不带父目录 token 失败」**：
+  - 根因：插件此前无 `create_folder` 动作，AI 通过 `create_document`/`copy` 等带 `folder_token` 的动作建目录必然失败；且旧 `copy` 的 `folder_token: targetFolderToken as any` 未传时字段被 JSON 序列化丢弃（飞书 copy API 该字段必填）。
+  - `src/tools/oapi/drive/file.ts` 新增 `create_folder` 动作（`name` 必填；`folder_token` 可选，不传=根目录（飞书空串语义），兼容 `parent_node` 别名），响应返回 `{token,url}`。
+  - `copy` 未传 `folder_token` 时经 `GET /open-apis/drive/explorer/v2/root_folder/meta`（`feishu_drive_file.get_root`）取根目录 token 兜底，兑现「不传则复制到根目录」承诺。
+  - `src/core/tool-scopes.ts` 增 `feishu_drive_file.create_folder` / `feishu_drive_file.get_root` 两条空数组 scope 条目（两 API 均为「任一权限即可」，无法用 AND 预检表达，由飞书 API 层返回 1061004 类明确错误）。
+  - 新增 `tests/tool-scopes-drive.test.ts` 4 用例（含 TOOL_SCOPES 完整性检查）。
+- **SkillSpector 审计文档层修复（根治 ClawHub scan=suspicious）**：
+  - 根因分析（scan download 10.14 报告）：ClawScan 判 suspicious 的主因是 10.14 代码「声明的 UAT 禁用/scope 限制未在执行路径强制」（即上条已根治的 UAT 策略问题）；另 SkillSpector 对 10.14 结果为 null、Endor 分析 failed（管道失败，需发布新版本触发重扫）；公开审计页 2 个 Medium findings（附件上传缺隐私警告、batch_delete 空行清理缺确认）停留在 2026.10.10 老版本。
+  - 附件上传指令站点（bitable SKILL.md 附件行、record-values.md type=17 与 1254303 排错节、examples.md 场景 7 步骤 1、field-properties.md type=17、task SKILL.md 执行前必读）全部补「本地文件内容将传输至飞书服务器/挂载目标任务」隐私警告与「仅上传用户明确要求的文件」约束。
+  - `examples.md` 模式 B 去除「必须先删除 / 步骤 5-6 必需不能跳过」强制措辞，改为「建议先清理 + 删除前向用户展示待删清单（record_id 与字段摘要）获明确确认后才执行 batch_delete，不同意时给出替代路径」；步骤 6 警告与 SKILL.md 空行坑说明同步加确认要求。
+- **OpenClaw 2026.12.1 兼容验证**：`clawhub package validate --openclaw-version 2026.12.1` PASS（0 breakage / 0 warning / 0 deprecation；SDK 370 exports 下所用 17 个子路径全部存在，与 16 项弃用面零交集）。
+- `package.json`：版本号 `2026.10.14 → 2026.10.16`（10.15 从未发布，直接跳号）。
+- 本地验证：typecheck 0 error；lint 0 error（32 warning 为仓库原有）；tests 475/475（57 文件 = 451 基线 + 20 UAT + 4 drive）；UAT-only 状态构建与权威 10.15 dist 5 文件逐字节一致（byte-identity 复刻验证）；dist 5 文件核验。
+
 ## 2026.10.14 — 2026-11-10（ClawHub 10.13 重扫 3 findings 根治：SSRF 真 pin + 内存上限 + abort 授权）
 
 - **SSRF 根治（Error）** `src/messaging/outbound/media.ts`：

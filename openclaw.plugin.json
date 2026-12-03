@@ -458,21 +458,25 @@
       },
       "uat": {
         "type": "object",
+        "description": "UAT（用户访问令牌）安全策略，集中强制执行于用户令牌工具调用、token 读取/刷新与全部授权流程（auto-auth/batch/onboarding）。account 级字段逐字段覆盖本层（channel 级）字段。",
         "properties": {
           "enabled": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "显式设为 false 时拒绝所有用户令牌操作（包括已存储 token 的调用），授权流不再发起；revoke 撤销操作不受限。默认 true。"
           },
           "allowedScopes": {
             "type": "array",
             "items": {
               "type": "string"
-            }
+            },
+            "description": "scope 允许清单（精确匹配）。声明后，超出清单的用户令牌操作与授权请求均被拒绝；offline_access 为 OAuth 基础设施权限，豁免清单检查。"
           },
           "blockedScopes": {
             "type": "array",
             "items": {
               "type": "string"
-            }
+            },
+            "description": "scope 禁止清单（精确匹配），优先级高于 allowedScopes。命中即拒绝执行，且授权请求不会再向飞书请求该 scope。"
           }
         }
       },
@@ -931,21 +935,25 @@
             },
             "uat": {
               "type": "object",
+              "description": "账号级 UAT 安全策略，字段逐字段覆盖顶层（channel 级）uat 配置，执行语义相同。",
               "properties": {
                 "enabled": {
-                  "type": "boolean"
+                  "type": "boolean",
+                  "description": "显式 false 时拒绝该账号所有用户令牌操作（含已存 token）；默认 true。"
                 },
                 "allowedScopes": {
                   "type": "array",
                   "items": {
                     "type": "string"
-                  }
+                  },
+                  "description": "账号级 scope 允许清单（精确匹配，offline_access 豁免）。"
                 },
                 "blockedScopes": {
                   "type": "array",
                   "items": {
                     "type": "string"
-                  }
+                  },
+                  "description": "账号级 scope 禁止清单（精确匹配），优先级最高。"
                 }
               }
             }

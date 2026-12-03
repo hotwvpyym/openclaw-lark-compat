@@ -24,6 +24,7 @@ import { larkLogger } from './lark-logger';
 const log = larkLogger('core/uat-client');
 import { feishuFetch } from './feishu-fetch';
 import { NeedAuthorizationError, REFRESH_TOKEN_RETRYABLE, TOKEN_RETRY_CODES } from './auth-errors';
+import { type UatPolicy, assertUatEnabled } from './uat-policy';
 
 // Re-export for backward compatibility
 export { NeedAuthorizationError };
@@ -37,6 +38,7 @@ export interface UATCallOptions {
   appId: string;
   appSecret: string;
   domain: LarkBrand;
+  uatPolicy?: UatPolicy;
 }
 
 export interface UATStatus {
@@ -182,6 +184,7 @@ async function refreshWithLock(opts: UATCallOptions, stored: StoredUAToken): Pro
  */
 export async function getValidAccessToken(opts: UATCallOptions): Promise<string> {
   // Owner 检查已迁移到 owner-policy.ts（由 tool-client.ts 的 invokeAsUser 调用）
+  if (opts.uatPolicy) assertUatEnabled(opts.uatPolicy, opts.appId);
   const stored = await getStoredToken(opts.appId, opts.userOpenId);
   if (!stored) {
     throw new NeedAuthorizationError(opts.userOpenId);

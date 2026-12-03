@@ -27,6 +27,7 @@ description: |
 - ✅ **完成任务**：completed_at = "2026-02-26 15:00:00"
 - ✅ **反完成（恢复未完成）**：completed_at = "0"
 - ✅ **append_steps 的 task_steps[].timestamp**：秒级 Unix 时间戳（10 位），不要用毫秒（13 位）
+- ⚠️ **上传附件（feishu_task_attachment upload）**：会把本地文件内容传输至飞书服务器并挂载到目标任务（可见范围随任务成员）。仅上传用户明确要求的文件，上传前确认文件适合共享给任务相关成员
 
 ---
 
